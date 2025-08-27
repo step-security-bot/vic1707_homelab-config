@@ -798,7 +798,7 @@ storage:
             default_policy: deny
             rules:
               - domain: {{ .LLDAP.SUBDOMAIN }}.{{ .DOMAIN.URL }}
-                policy: two_factor
+                policy: {{ .AUTHELIA.DEFAULT_AUTH_POLICY }}
                 subject:
                   - group:lldap_admin
 
@@ -824,7 +824,7 @@ storage:
                 client_name: wg-portal
                 client_secret: {{ crypto.PBKDF2MCF .AUTHELIA.WG_PORTAL_CLIENT_SECRET (random.AlphaNum 150) 2048 75 "SHA512" }}
                 public: false
-                authorization_policy: two_factor
+                authorization_policy: {{ .AUTHELIA.DEFAULT_AUTH_POLICY }}
                 redirect_uris:
                   - https://{{ .WG_PORTAL.SUBDOMAIN }}.{{ .DOMAIN.URL }}/api/v0/auth/login/authelia/callback
                 scopes:
