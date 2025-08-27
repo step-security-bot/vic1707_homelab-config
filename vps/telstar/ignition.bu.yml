@@ -931,6 +931,14 @@ storage:
           # TODO: why?
           Sysctl=net.ipv4.conf.all.src_valid_mark=1
 
+          # {{ if not .DOMAIN.EXPOSED }}
+          Tmpfs=/etc/ssl/certs/
+          ## Add caddy's internal CA as trusted
+          Entrypoint=/bin/bash
+          Exec=-c "update-ca-certificates && exec /app/wg-portal"
+          Volume=/srv/bofzilla/containers/caddy/pki/authorities/local/root.crt:/usr/local/share/ca-certificates/caddy-internal-ca.crt:Z,ro
+          # {{ end }}
+
           Environment="TZ=Europe/Paris"
           PublishPort=51820-51825
           Volume=/home/bofzilla/.config/containers/wg-portal/config.yaml:/app/config/config.yaml:Z,ro
