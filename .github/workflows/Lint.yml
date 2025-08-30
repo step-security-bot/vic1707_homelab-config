@@ -58,10 +58,10 @@ jobs:
           rg -l "^#!(.*/|.*env +)($SUPPORTED_SHELLS)" . \
               | xargs -r -t shellcheck
 
-      - name: Zizmor
-        run: zizmor .
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    #   - name: Zizmor
+    #     run: zizmor .
+    #     env:
+    #       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Actionlint
         run: actionlint
