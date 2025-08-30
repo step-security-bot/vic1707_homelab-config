@@ -1,0 +1,95 @@
+# wrkflw run --runtime podman .github/workflows/containers-security.yml
+name: Check Container Images
+
+on:
+  push:
+    branches: [moving-out] # TODO: rename to main once we're done with big refacto
+    paths:
+      - "**/*.containerfile"
+      - "**/*.bu.yml"
+      - "**/*.container"
+  workflow_dispatch:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+    paths:
+      - "**/*.containerfile"
+      - "**/*.bu.yml"
+      - "**/*.container"
+
+permissions: {}
+
+jobs:
+  detect-containerfiles-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      containerfiles: ${{ steps.set-containerfiles.outputs.containerfiles }}
+    steps:
+      - uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # Needed by tj-actions/changed-files
+
+      - name: Get changed containerfiles paths
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        id: changed-containerfiles
+        uses: tj-actions/changed-files@v46.0.5
+        with:
+          files: "**/*.containerfile"
+          matrix: true
+
+      - name: Get all containerfiles
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        id: all-containerfiles
+        run: |
+          CONTAINER_FILES=$(
+            find . -type f -name '*.containerfile' \
+                | jq -R . \
+                | jq -s -c .
+          )
+          echo "containerfiles=$CONTAINER_FILES" >> "$GITHUB_OUTPUT"
+
+      - name: Set containerfiles
+        id: set-containerfiles
+        env:
+          CHANGED_FILES: ${{ steps.changed-containerfiles.outputs.all_changed_files }}
+          ALL: ${{ steps.all-containerfiles.outputs.containerfiles }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "containerfiles=$ALL" >> "$GITHUB_OUTPUT"
+          else
+            echo "containerfiles=$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-check:
+    needs: detect-containerfiles-changes
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        file: ${{ fromJson(needs.detect-containerfiles-changes.outputs.containerfiles) }}
+      max-parallel: 4
+      fail-fast: false
+
+    steps:
+      - uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v3.1.0
+      - name: Activate virtual environment
+        run: echo PATH="${GITHUB_WORKSPACE}/.venv/bin:$PATH" >> "$GITHUB_ENV"
+
+      - name: Install QEMU
+        run: |
+          sudo apt update
+          sudo apt install -y qemu-user-static
+
+      - name: Dockle
+        run: |
+          podman build -t img -f "$containerfile" .
+          podman save -o img.tar img
+
+          export DOCKER_CONTENT_TRUST=1 # CIS-DI-0005 - Enable Content trust for Docker
+          dockle --debug --exit-code 1 --input img.tar
