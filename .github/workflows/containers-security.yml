@@ -93,3 +93,88 @@ jobs:
 
           export DOCKER_CONTENT_TRUST=1 # CIS-DI-0005 - Enable Content trust for Docker
           dockle --debug --exit-code 1 --input img.tar
+
+  detect-inline-images-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.set-images.outputs.images }}
+    steps:
+      - uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Get changed inline images
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        id: changed-inline-images
+        run: |
+          # Get diff for PR, or last commit for push
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+                # git fetch origin ${{ github.base_ref }} --depth=1
+                DIFF_RANGE="origin/${{ github.base_ref }}...HEAD"
+          else
+                DIFF_RANGE="HEAD~1..HEAD"
+          fi
+
+          images=$(
+            git diff "$DIFF_RANGE" -- '*.bu.yml' '*.container' \
+                | grep '^+' | grep -v '+++' \
+                | grep -Eo 'Image=[^ ]+' \
+                | sed -E 's/^Image=//' \
+                | sort -u \
+                | jq -R . | jq -s -c .
+          )
+
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+
+      - name: Get all images
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        id: all-images
+        run: |
+          IMAGES=$(
+            rg -N --no-heading --no-line-number --no-filename \
+                -o 'Image=\S+' \
+                -g '**/*.bu.yml' \
+                -g '**/*.container' \
+                | sed -E 's/^Image=//' \
+                | sort -u \
+                | jq -R . | jq -s -c .
+          )
+          echo "images=$IMAGES" >> "$GITHUB_OUTPUT"
+
+      - name: Set images
+        id: set-images
+        env:
+          CHANGED_IMAGES: ${{ steps.changed-inline-images.outputs.images }}
+          ALL: ${{ steps.all-images.outputs.images }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "images=$ALL" >> "$GITHUB_OUTPUT"
+          else
+            echo "images=$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+          fi
+
+  check-inline-images:
+    needs: detect-inline-images-changes
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        image: ${{ fromJson(needs.detect-inline-images-changes.outputs.images) }}
+      max-parallel: 4
+      fail-fast: false
+
+    steps:
+      - uses: actions/checkout@v5.0.0
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v3.1.0
+
+      - name: Install QEMU
+        run: |
+          sudo apt update
+          sudo apt install -y qemu-user-static
+
+      - name: Dockle
+        run: |
+          podman pull "${{ matrix.image }}"
+          podman save -o img.tar "${{ matrix.image }}"
+          dockle --exit-code 1 --input img.tar
